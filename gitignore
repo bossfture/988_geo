@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Переменные окружения и секреты
+.env
+
+# База данных
+*.db
+*.sqlite3
+
+# Логи и системное
+*.log
+.DS_Store
