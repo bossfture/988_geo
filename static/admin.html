@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Админка — Магазины рядом</title>
+<style>
+  body { font-family: -apple-system, Arial, sans-serif; margin: 16px; max-width: 900px; }
+  input { margin: 4px 0; padding: 8px; width: 220px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8px; }
+  th, td { border: 1px solid #ddd; padding: 6px 10px; text-align: left; font-size: 14px; }
+  th { background: #f5f5f5; }
+  button { padding: 6px 12px; margin: 2px; cursor: pointer; }
+  section { border: 1px solid #e0e0e0; border-radius: 10px; padding: 14px; margin: 14px 0; }
+  pre { white-space: pre-wrap; background: #fafafa; border: 1px solid #eee;
+        padding: 8px; border-radius: 6px; }
+  .err { color: #c00; }
+  small { color: #888; }
+</style>
+</head>
+<body>
+<h3>Админка — «Магазины рядом»</h3>
+
+<div id="login">
+  <input type="password" id="pass" placeholder="Пароль администратора">
+  <button onclick="login()">Войти</button>
+  <div id="loginErr" class="err"></div>
+</div>
+
+<div id="panel" hidden>
+  <button onclick="logout()">Выйти</button>
+
+  <section>
+    <h4>Торговые точки</h4>
+    <table>
+      <thead><tr>
+        <th>ID</th><th>Название</th><th>Адрес</th><th>Широта</th><th>Долгота</th><th></th>
+      </tr></thead>
+      <tbody id="tbody"></tbody>
+    </table>
+    <div id="tableNote"><small>Пока точек нет — добавьте через форму ниже или импортируйте CSV.</small></div>
+  </section>
+
+  <section>
+    <h4 id="formTitle">Добавить точку</h4>
+    <div>
+      <input id="fName" placeholder="Название" style="width:260px">
+      <input id="fAddress" placeholder="Адрес" style="width:320px">
+    </div>
+    <div>
+      <input id="fLat" placeholder="Широта, напр. 45.0355">
+      <input id="fLon" placeholder="Долгота, напр. 41.9819">
+      <button onclick="saveShop()" id="saveBtn">Добавить</button>
+      <button id="cancelBtn" hidden onclick="resetForm()">Отмена</button>
+    </div>
+    <div id="formErr" class="err"></div>
+    <small>Координаты можно взять в Яндекс Картах: правый клик по месту → «Что здесь?».</small>
+  </section>
+
+  <section>
+    <h4>Импорт CSV</h4>
+    <p><small>Колонки: название, адрес, широта, долгота. Разделитель — запятая, точка с запятой или таб; десятичный — точка или запятая. Кодировка UTF-8 (Excel на Windows сохраняет cp1251 — тоже подойдёт).</small></p>
+    <input type="file" id="csvfile" accept=".csv">
+    <label><input type="checkbox" id="replace"> Заменить все существующие точки</label>
+    <button onclick="doImport()">Загрузить</button>
+    <pre id="importResult"></pre>
+  </section>
+
+  <section>
+    <h4>Резервная копия</h4>
+    <a href="/api/admin/export" download><button>Скачать все точки в CSV</button></a>
+    <small> Рекомендуется выгружать копию перед массовым импортом с галочкой «заменить».</small>
+  </section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let shops = [];
+let editingId = null;
+
+async function login() {
+  const r = await fetch("/api/admin/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password: $("pass").value })
+  });
+  if (r.ok) { $("login").hidden = true; $("panel").hidden = false; loadShops(); }
+  else $("loginErr").textContent = "Неверный пароль";
+}
+
+async function logout() {
+  await fetch("/api/admin/logout", { method: "POST" });
+  location.reload();
+}
+
+async function loadShops() {
+  const r = await fetch("/api/admin/shops");
+  if (r.status === 401) { $("panel").hidden = true; $("login").hidden = false; return; }
+  shops = await r.json();
+  $("tableNote").hidden = shops.length > 0;
+  $("tbody").innerHTML = shops.map((s) =>
+    "<tr><td>" + s.id + "</td><td>" + s.name + "</td><td>" + s.address +
+    "</td><td>" + s.lat + "</td><td>" + s.lon + "</td>" +
+    '<td><button onclick="editShop(' + s.id + ')">Изменить</button>' +
+    '<button onclick="delShop(' + s.id + ')">Удалить</button></td></tr>'
+  ).join("");
+}
+
+function resetForm() {
+  editingId = null;
+  $("formTitle").textContent = "Добавить точку";
+  $("saveBtn").textContent = "Добавить";
+  $("cancelBtn").hidden = true;
+  $("fName").value = ""; $("fAddress").value = "";
+  $("fLat").value = ""; $("fLon").value = "";
+  $("formErr").textContent = "";
+}
+
+function editShop(id) {
+  const s = shops.find((x) => x.id === id);
+  if (!s) return;
+  editingId = id;
+  $("formTitle").textContent = "Изменить точку №" + id;
+  $("saveBtn").textContent = "Сохранить";
+  $("cancelBtn").hidden = false;
+  $("fName").value = s.name; $("fAddress").value = s.address;
+  $("fLat").value = s.lat;   $("fLon").value = s.lon;
+  window.scrollTo({ top: $("formTitle").offsetTop, behavior: "smooth" });
+}
+
+async function saveShop() {
+  const body = {
+    name: $("fName").value.trim(),
+    address: $("fAddress").value.trim(),
+    lat: parseFloat($("fLat").value.replace(",", ".")),
+    lon: parseFloat($("fLon").value.replace(",", "."))
+  };
+  const r = await fetch(editingId ? "/api/admin/shops/" + editingId : "/api/admin/shops", {
+    method: editingId ? "PATCH" : "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  if (!r.ok) {
+    const d = await r.json().catch(() => ({}));
+    $("formErr").textContent = d.detail || "Ошибка сохранения";
+    return;
+  }
+  resetForm();
+  loadShops();
+}
+
+async function delShop(id) {
+  if (!confirm("Удалить точку №" + id + "?")) return;
+  await fetch("/api/admin/shops/" + id, { method: "DELETE" });
+  loadShops();
+}
+
+async function doImport() {
+  const fileInput = $("csvfile");
+  if (!fileInput.files.length) { alert("Выберите файл"); return; }
+  const fd = new FormData();
+  fd.append("file", fileInput.files[0]);
+  fd.append("replace", $("replace").checked);
+  const r = await fetch("/api/admin/import", { method: "POST", body: fd });
+  const d = await r.json().catch(() => ({}));
+  const out = $("importResult");
+  if (!r.ok) { out.textContent = "Ошибка: " + (d.detail || "неизвестная"); return; }
+  let msg = "Загружено: " + d.imported + ", пропущено: " + d.skipped;
+  if (d.errors.length) msg += "\n" + d.errors.join("\n");
+  out.textContent = msg;
+  loadShops();
+}
+
+// Автовход: если cookie ещё жива, сразу открываем панель
+(async () => {
+  const r = await fetch("/api/admin/shops");
+  if (r.ok) { $("login").hidden = true; $("panel").hidden = false; loadShops(); }
+})();
+</script>
+</body>
+</html>
